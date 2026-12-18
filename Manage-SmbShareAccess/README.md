@@ -3,6 +3,65 @@
 [![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207%2B-blue.svg?logo=powershell)](https://microsoft.com/powershell)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20%7C%20Server-0078D6.svg?logo=windows)](https://www.microsoft.com/windows)
 
+## Set-SmbShareAccessRule.ps1
+
+Use this companion script to manage direct permissions on an existing local folder share. It does not create or delete shares. See the [technical specification](SPECIFICATION-Manage-SmbShareAccess.md).
+
+### Architecture
+
+```mermaid
+flowchart LR
+    A[Validate share and resolve SIDs] --> B[Read permissions]
+    B --> C{Approved?}
+    C -->|Yes| D[Update SMB and optional NTFS]
+    D --> E[Read back permissions]
+    C -->|No| F[Report unchanged state]
+    E --> G[Report and log]
+```
+
+```text
+Share + accounts -> SID lookup -> snapshot -> approval -> ACL updates -> readback
+                                           -> preview  -> unchanged snapshot
+```
+
+### Prerequisites and usage
+
+Use Windows 10 or 11 Pro, Enterprise or Education with Windows PowerShell 5.1 or PowerShell 7+, SmbShare and Microsoft.PowerShell.Security. Start an elevated shell to capture output. A non-elevated write requests UAC and reports in a separate process. Preview requires read access and skips elevation.
+
+```powershell
+# After reviewing a downloaded copy
+Unblock-File -Path ".\Set-SmbShareAccessRule.ps1"
+.\Set-SmbShareAccessRule.ps1 -Help
+.\Set-SmbShareAccessRule.ps1 -ShareName Reports -AccountName 'CONTOSO\Analysts','.\Editors' -Action Grant -AccessRight Change -WhatIf
+.\Set-SmbShareAccessRule.ps1 -ShareName Reports -AccountName 'CONTOSO\Analysts' -Action Grant -Confirm
+.\Set-SmbShareAccessRule.ps1 -ShareName Reports -AccountName '.\Editors' -Action Deny -ApplyToNtfs:$false -Confirm
+.\Set-SmbShareAccessRule.ps1 -ShareName Reports -AccountName '.\Editors' -Action Revoke -WhatIf
+Invoke-Pester .\Tests\Set-SmbShareAccessRule.Tests.ps1
+```
+
+| Parameter | Meaning |
+| --- | --- |
+| `-ShareName` | Required exact local share name. |
+| `-AccountName` | Required account or array of accounts. Qualify names to avoid ambiguity. Duplicate SIDs are processed once. |
+| `-Action` | Required. Grant replaces direct Allow rules, Deny blocks all rights, Revoke removes explicit Allow **and Deny** rules. |
+| `-AccessRight` | Grant only. Read (default) maps to ReadAndExecute plus Synchronize, Change to Modify plus Synchronize, FullControl to SMB Full and NTFS FullControl. |
+| `-ApplyToNtfs` | Enabled by default. Pass `-ApplyToNtfs:$false` for SMB only. |
+| `-LogPath` | Absolute local directory, default `C:\Logs`. Use a trusted directory restricted to administrators. |
+| `-WhatIf`, `-Confirm` | Preview without writing logs or ACLs, or confirm per account. |
+| `-Help`, `-h` | Show help. Running without arguments also shows help. |
+
+### Permission scope and troubleshooting
+
+New folder rules apply to the folder, subfolders and files through inheritance. Existing inherited entries and folder inheritance settings remain intact. Replacing explicit rules can change custom inheritance scopes for the selected account. Folder changes also affect local access and other shares backed by the same folder.
+
+**Review Deny entries before Revoke.** Removing a block can restore access through another group. Grant stops on explicit blocks in the selected layers. Preview shows current entries and the intended operation. The comparison uses the selected SID's folder and share rules and cannot calculate effective group access.
+
+Each result contains `Before`, `After`, `Applied`, account, SID and log path. Inspect `Manage-SmbShareAccess_yyyyMMdd.log` for errors. Changes are sequential and stop at the first failure without rollback. Check both layers before retrying. No runtime assets are required. The `assets` directory is reserved for examples.
+
+### Release 1.0.0 · 2026-12-18
+
+Added per-account Grant, Deny and Revoke with optional NTFS synchronization and Pester tests. Maintained by [Roman Pindela](https://github.com/romanpindela) · roman.pindela@gmail.com.
+
 ## Problem Statement
 
 Administering Windows file shares across separate SMB Share permissions and underlying filesystem NTFS ACLs is error-prone: permissive share rules paired with restrictive NTFS ACLs (or vice versa) create confusing access failures or accidental data exposure, while removing shares manually risks deleting backing data. File-server administrators need a single audited tool that manages share lifecycle and synchronizes SMB + NTFS permissions while preserving folder inheritance and supporting dry-run simulation.
